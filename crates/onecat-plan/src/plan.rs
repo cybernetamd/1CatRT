@@ -576,7 +576,8 @@ impl SM70ExecutionPlan {
             let weights_gib = vram.estimated_weights_bytes as f64 / gib;
             let scratch_gib = vram.activation_workspace_bytes as f64 / gib;
             let gdn_gib = vram.gdn_state_bytes as f64 / gib;
-            let occupied_hint = if min_total_vram > 0 && min_free_vram * 5 < min_total_vram * 4 {
+            let occupied = min_total_vram > 0 && min_free_vram * 5 < min_total_vram * 4;
+            let occupied_hint = if occupied {
                 format!(
                     "; note: only {free_gib:.2}/{total_gib:.2} GiB GPU VRAM is currently free \
                      (another process may be occupying {:.2} GiB)",
@@ -585,11 +586,19 @@ impl SM70ExecutionPlan {
             } else {
                 String::new()
             };
+            // On an idle card, `usable` is capped by the fixed post-KV reserve, so raising
+            // gpu_memory_util cannot help; only on a busy card does external occupancy bind.
+            let requested_gib = total_gib * f64::from(config.gpu_memory_util);
+            let advice = if !occupied && usable_gib < requested_gib {
+                "reserve is the limit here, not --gpu-memory-util: try --kv-codec fp8/int8 \
+                 or lower --max-concurrency"
+            } else {
+                "try --kv-codec fp8/int8, lower --max-concurrency, or higher --gpu-memory-util"
+            };
             bail!(
                 "insufficient VRAM for KV cache: only {} blocks ({} tokens) available after {weights_gib:.2} GiB weights \
                  (usable={usable_gib:.2} GiB of {total_gib:.2} GiB total / {free_gib:.2} GiB free, \
-                 scratch+reserves={scratch_gib:.2} GiB, gdn={gdn_gib:.2} GiB; \
-                 try --kv-codec fp8/int8, lower --max-concurrency, or higher --gpu-memory-util){occupied_hint}",
+                 scratch+reserves={scratch_gib:.2} GiB, gdn={gdn_gib:.2} GiB; {advice}){occupied_hint}",
                 vram.num_kv_blocks,
                 vram.kv_capacity_tokens,
             );
@@ -768,3 +777,7 @@ mod mixed_stage_tests;
 #[cfg(test)]
 #[path = "plan_short_prompt_tests.rs"]
 mod short_prompt_tests;
+
+#[cfg(test)]
+#[path = "plan_issue_tests.rs"]
+mod issue_tests;
